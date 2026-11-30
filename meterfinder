@@ -1,1 +1,496 @@
 
+"""
+NYC Parking Meter Locator and Ranking System
+============================================
+
+The user enters a street address or intersection (not latitude/longitude).
+Geopy + OpenStreetMap Nominatim geocodes that text into coordinates. The
+existing meter-search algorithms then run against the NYC meter CSV.
+
+Algorithms:
+  1. Linear Search: find meter records within the selected radius.
+  2. Merge Sort: sort meters by distance within each status group.
+  3. Max Heap: merge the sorted groups, prioritizing Active, then Inactive,
+     then Unknown status.
+
+Important:
+  "Active" means the meter record is operational. It does NOT mean that a
+  physical parking space is vacant.
+
+Install:
+  pip install -r requirements.txt
+
+Run interactively:
+  python main.py Parking_Meters_Locations_and_Status_20261126.csv
+
+Run with a location:
+  python main.py Parking_Meters_Locations_and_Status_20261126.csv \
+      --location "10th Avenue and West 57th Street" --borough Manhattan
+
+Optional:
+  --radius 0.25       search radius in miles (default 0.25)
+  --limit 30          number of results to display (default 30)
+  --output results.csv save all matching results to a CSV file
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import math
+import sys
+from dataclasses import dataclass
+from typing import Any
+
+
+EARTH_RADIUS_MILES = 3958.7613
+NYC_CONTEXT = "New York City, New York, USA"
+
+
+@dataclass
+class Meter:
+    data: dict[str, Any]
+    distance_miles: float
+    status_group: str
+    status_priority: int
+
+
+def geocode_user_location(location_text: str, borough: str | None = None):
+    """
+    Convert a typed NYC street/intersection into latitude and longitude.
+
+    Uses OpenStreetMap's Nominatim geocoder through geopy. This is one
+    interactive lookup per run, not bulk geocoding of the meter dataset.
+    """
+    try:
+        from geopy.geocoders import Nominatim
+        from geopy.exc import GeocoderServiceError, GeocoderTimedOut
+    except ImportError as exc:
+        raise RuntimeError(
+            "The geopy package is missing. Run: pip install geopy"
+        ) from exc
+
+    query_parts = [location_text.strip()]
+    if borough and borough.strip():
+        query_parts.append(borough.strip())
+    query_parts.append(NYC_CONTEXT)
+    query = ", ".join(part for part in query_parts if part)
+
+    geocoder = Nominatim(
+        user_agent="nyc_parking_meter_student_project",
+        timeout=12,
+    )
+
+    try:
+        candidates = geocoder.geocode(
+            query,
+            exactly_one=False,
+            limit=5,
+            country_codes="us",
+            addressdetails=True,
+        )
+    except (GeocoderTimedOut, GeocoderServiceError) as exc:
+        raise RuntimeError(
+            "The location lookup service did not respond. Check your internet "
+            "connection and try again."
+        ) from exc
+
+    if not candidates:
+        raise ValueError(
+            f"Could not find '{query}'. Try entering two cross streets and "
+            "the borough, such as 'Broadway and West 34th Street', Manhattan."
+        )
+
+    # Show candidates so the user can choose when a street name is ambiguous.
+    print("\nLocation matches:")
+    for index, candidate in enumerate(candidates, start=1):
+        print(f"  {index}. {candidate.address}")
+
+    if len(candidates) == 1:
+        selected = candidates[0]
+    else:
+        while True:
+            choice = input(
+                f"Choose the matching location (1-{len(candidates)}): "
+            ).strip()
+            try:
+                selected_index = int(choice)
+                if 1 <= selected_index <= len(candidates):
+                    selected = candidates[selected_index - 1]
+                    break
+            except ValueError:
+                pass
+            print("Please enter one of the listed numbers.")
+
+    return float(selected.latitude), float(selected.longitude), selected.address
+
+
+def haversine_miles(lat1: float, lon1: float,
+                    lat2: float, lon2: float) -> float:
+    """Return great-circle distance between two latitude/longitude points."""
+    lat1_rad = math.radians(lat1)
+    lat2_rad = math.radians(lat2)
+    delta_lat = math.radians(lat2 - lat1)
+    delta_lon = math.radians(lon2 - lon1)
+
+    a = (
+        math.sin(delta_lat / 2) ** 2
+        + math.cos(lat1_rad) * math.cos(lat2_rad)
+        * math.sin(delta_lon / 2) ** 2
+    )
+    return 2 * EARTH_RADIUS_MILES * math.asin(math.sqrt(a))
+
+
+def classify_status(value: Any) -> tuple[str, int]:
+    """Active first, Inactive second, missing/unrecognized status last."""
+    if value is None:
+        return "Unknown", 3
+
+    status = str(value).strip().lower()
+    if status == "active":
+        return "Active", 1
+    if status == "inactive":
+        return "Inactive", 2
+    return "Unknown", 3
+
+
+def linear_search(
+    records: list[dict[str, Any]],
+    user_lat: float,
+    user_lon: float,
+    radius_miles: float,
+) -> list[Meter]:
+    """
+    Scan all records and keep meter locations within the selected radius.
+
+    Time complexity: O(n), where n is the number of CSV records.
+    """
+    matches: list[Meter] = []
+
+    for record in records:
+        try:
+            meter_lat = float(record["Latitude"])
+            meter_lon = float(record["Longitude"])
+        except (KeyError, TypeError, ValueError):
+            continue
+
+        if not (math.isfinite(meter_lat) and math.isfinite(meter_lon)):
+            continue
+        if not (-90 <= meter_lat <= 90 and -180 <= meter_lon <= 180):
+            continue
+
+        distance = haversine_miles(
+            user_lat, user_lon, meter_lat, meter_lon
+        )
+
+        if distance <= radius_miles:
+            status_group, priority = classify_status(record.get("Status"))
+            matches.append(
+                Meter(
+                    data=record,
+                    distance_miles=distance,
+                    status_group=status_group,
+                    status_priority=priority,
+                )
+            )
+
+    return matches
+
+
+def merge_sort_by_distance(items: list[Meter]) -> list[Meter]:
+    """
+    Stable Merge Sort: closest to furthest within a status group.
+
+    Time complexity: O(m log m) for m meters in the group.
+    Auxiliary space: O(m).
+    """
+    if len(items) <= 1:
+        return items[:]
+
+    middle = len(items) // 2
+    left = merge_sort_by_distance(items[:middle])
+    right = merge_sort_by_distance(items[middle:])
+
+    merged: list[Meter] = []
+    i = j = 0
+
+    while i < len(left) and j < len(right):
+        if left[i].distance_miles <= right[j].distance_miles:
+            merged.append(left[i])
+            i += 1
+        else:
+            merged.append(right[j])
+            j += 1
+
+    merged.extend(left[i:])
+    merged.extend(right[j:])
+    return merged
+
+
+class MaxHeap:
+    """Max Heap used to merge the individually sorted status groups."""
+
+    def __init__(self) -> None:
+        self.items: list[tuple[tuple[float, float], int, int, Meter]] = []
+
+    def push(self, item: tuple[tuple[float, float], int, int, Meter]) -> None:
+        self.items.append(item)
+        child = len(self.items) - 1
+
+        while child > 0:
+            parent = (child - 1) // 2
+            if self.items[child][0] <= self.items[parent][0]:
+                break
+            self.items[child], self.items[parent] = (
+                self.items[parent], self.items[child]
+            )
+            child = parent
+
+    def pop(self) -> tuple[tuple[float, float], int, int, Meter]:
+        if not self.items:
+            raise IndexError("Cannot pop from an empty heap")
+
+        maximum = self.items[0]
+        last = self.items.pop()
+
+        if self.items:
+            self.items[0] = last
+            parent = 0
+
+            while True:
+                left = 2 * parent + 1
+                right = left + 1
+                largest = parent
+
+                if (left < len(self.items)
+                        and self.items[left][0] > self.items[largest][0]):
+                    largest = left
+                if (right < len(self.items)
+                        and self.items[right][0] > self.items[largest][0]):
+                    largest = right
+                if largest == parent:
+                    break
+
+                self.items[parent], self.items[largest] = (
+                    self.items[largest], self.items[parent]
+                )
+                parent = largest
+
+        return maximum
+
+    def __bool__(self) -> bool:
+        return bool(self.items)
+
+
+def max_heap_rank(sorted_groups: dict[int, list[Meter]]) -> list[Meter]:
+    """
+    Merge the sorted status groups using a Max Heap.
+
+    Active > Inactive > Unknown. Within each group, closest comes first.
+    The heap stores only the next candidate from each sorted group.
+
+    Time: O(n log k), where k is the number of non-empty groups (at most 3).
+    Heap space: O(k).
+    """
+    heap = MaxHeap()
+
+    for priority, group in sorted_groups.items():
+        if group:
+            first = group[0]
+            key = (-priority, -first.distance_miles)
+            heap.push((key, priority, 0, first))
+
+    ranked: list[Meter] = []
+
+    while heap:
+        _, priority, index, meter = heap.pop()
+        ranked.append(meter)
+
+        next_index = index + 1
+        group = sorted_groups[priority]
+        if next_index < len(group):
+            next_meter = group[next_index]
+            key = (-priority, -next_meter.distance_miles)
+            heap.push((key, priority, next_index, next_meter))
+
+    return ranked
+
+
+def rank_meters(
+    records: list[dict[str, Any]],
+    user_lat: float,
+    user_lon: float,
+    radius_miles: float,
+) -> list[Meter]:
+    """Run Linear Search -> Merge Sort -> Max Heap."""
+    if not (-90 <= user_lat <= 90):
+        raise ValueError("Latitude must be between -90 and 90.")
+    if not (-180 <= user_lon <= 180):
+        raise ValueError("Longitude must be between -180 and 180.")
+    if radius_miles <= 0:
+        raise ValueError("Search radius must be greater than zero.")
+
+    candidates = linear_search(records, user_lat, user_lon, radius_miles)
+
+    groups: dict[int, list[Meter]] = {1: [], 2: [], 3: []}
+    for meter in candidates:
+        groups[meter.status_priority].append(meter)
+
+    sorted_groups = {
+        priority: merge_sort_by_distance(group)
+        for priority, group in groups.items()
+    }
+    return max_heap_rank(sorted_groups)
+
+
+def load_csv(path: str) -> list[dict[str, Any]]:
+    with open(path, "r", newline="", encoding="utf-8-sig") as csv_file:
+        reader = csv.DictReader(csv_file)
+        required = {"Status", "Latitude", "Longitude"}
+        missing = required - set(reader.fieldnames or [])
+        if missing:
+            raise ValueError(
+                f"CSV is missing required columns: {', '.join(sorted(missing))}"
+            )
+        return list(reader)
+
+
+def save_results(results: list[Meter], output_path: str) -> None:
+    fieldnames = [
+        "Rank", "Meter Number", "Status", "Distance (miles)",
+        "Borough", "On_Street", "Side_of_Street",
+        "From_Street", "To_Street", "Meter_Hours",
+        "Latitude", "Longitude",
+    ]
+
+    with open(output_path, "w", newline="", encoding="utf-8") as output_file:
+        writer = csv.DictWriter(output_file, fieldnames=fieldnames)
+        writer.writeheader()
+
+        for rank, meter in enumerate(results, start=1):
+            record = meter.data
+            writer.writerow({
+                "Rank": rank,
+                "Meter Number": record.get("Meter Number", ""),
+                "Status": meter.status_group,
+                "Distance (miles)": f"{meter.distance_miles:.4f}",
+                "Borough": record.get("Borough", ""),
+                "On_Street": record.get("On_Street", ""),
+                "Side_of_Street": record.get("Side_of_Street", ""),
+                "From_Street": record.get("From_Street", ""),
+                "To_Street": record.get("To_Street", ""),
+                "Meter_Hours": record.get("Meter_Hours", ""),
+                "Latitude": record.get("Latitude", ""),
+                "Longitude": record.get("Longitude", ""),
+            })
+
+
+def print_results(results: list[Meter], limit: int) -> None:
+    if not results:
+        print("\nNo meter records found within that radius.")
+        return
+
+    print("\nRANKED PARKING METER LOCATIONS")
+    print("-" * 112)
+    print(
+        f"{'Rank':<6}{'Status':<12}{'Distance(mi)':<15}"
+        f"{'Borough':<14}{'Street':<27}{'Meter Number':<16}"
+    )
+    print("-" * 112)
+
+    for rank, meter in enumerate(results[:limit], start=1):
+        record = meter.data
+        street = str(record.get("On_Street") or "Unknown")
+        borough = str(record.get("Borough") or "Unknown")
+        meter_number = str(record.get("Meter Number") or "Unknown")
+        print(
+            f"{rank:<6}{meter.status_group:<12}"
+            f"{meter.distance_miles:<15.4f}"
+            f"{borough[:13]:<14}{street[:26]:<27}{meter_number:<16}"
+        )
+
+    print("-" * 112)
+    print(f"Showing {min(limit, len(results))} of {len(results)} matching meters.")
+    print(
+        "\nReminder: Active means the meter is operational. "
+        "It does not confirm that a parking space is vacant."
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Find and rank NYC parking meter locations by street or intersection."
+    )
+    parser.add_argument("csv_file", help="Path to the NYC parking meter CSV")
+    parser.add_argument(
+        "--location",
+        help='Street address or intersection, e.g. "Broadway and West 34th Street"',
+    )
+    parser.add_argument(
+        "--borough",
+        help="Optional NYC borough to help disambiguate the location",
+    )
+    parser.add_argument("--radius", type=float, default=0.25,
+                        help="Search radius in miles (default: 0.25)")
+    parser.add_argument("--limit", type=int, default=30,
+                        help="Maximum rows to print (default: 30)")
+    parser.add_argument("--output", help="Optional path to save all matches as CSV")
+    args = parser.parse_args()
+
+    try:
+        location_text = args.location or input(
+            "Enter your street address or nearest intersection: "
+        ).strip()
+        if not location_text:
+            raise ValueError("Please enter a street address or intersection.")
+
+        borough = args.borough
+        if not borough:
+            borough_options = [
+                "Manhattan", "Brooklyn", "Queens", "Bronx",
+                "Staten Island", "No preference"
+            ]
+            print("\\nSelect your borough:")
+            for number, name in enumerate(borough_options, start=1):
+                print(f"  {number}. {name}")
+            while True:
+                choice = input("Borough number: ").strip()
+                if choice.isdigit() and 1 <= int(choice) <= len(borough_options):
+                    borough = borough_options[int(choice) - 1]
+                    if borough == "No preference":
+                        borough = None
+                    break
+                print(f"Please enter a number from 1 to {len(borough_options)}.")
+
+        user_lat, user_lon, matched_address = geocode_user_location(
+            location_text, borough
+        )
+        print(f"\nUsing location: {matched_address}")
+        print(f"Geocoded coordinates: {user_lat:.6f}, {user_lon:.6f}")
+
+        records = load_csv(args.csv_file)
+        print(f"Loaded {len(records):,} parking meter records.")
+
+        ranked = rank_meters(records, user_lat, user_lon, args.radius)
+        active_count = sum(m.status_group == "Active" for m in ranked)
+        inactive_count = sum(m.status_group == "Inactive" for m in ranked)
+        unknown_count = sum(m.status_group == "Unknown" for m in ranked)
+
+        print(f"Found {len(ranked):,} meter records within {args.radius} miles.")
+        print(
+            f"Active: {active_count} | Inactive: {inactive_count} "
+            f"| Unknown: {unknown_count}"
+        )
+        print_results(ranked, max(args.limit, 0))
+
+        if args.output:
+            save_results(ranked, args.output)
+            print(f"\nSaved all ranked matches to: {args.output}")
+
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
