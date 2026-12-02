@@ -44,6 +44,8 @@ K_VALUES = [5, 10, 15, 20, 30]
 NEAREST_CLUSTERS_TO_SEARCH = 3
 NEAREST_CLUSTER_COUNTS = [1, 2, 3, 5]
 RANDOM_STATE = 42
+BENCHMARK_TRIALS = 5
+BENCHMARK_SIZES = [1_000, 10_000, 25_000, 50_000]
 EARTH_RADIUS_MILES = 3958.7613
 
 DISPLAY_COLUMNS = [
@@ -56,31 +58,25 @@ DISPLAY_COLUMNS = [
 # -------------------------------- Data / location -------------------------------
 
 def choose_csv() -> str:
-    csv_files = sorted(
-        p for p in Path(".").glob("*.csv")
-        if p.is_file()
-        and not p.name.startswith(("comparison_", "baseline_results"))
-        and "kmeans" not in p.name.lower()
+    """Open a file browser so the user can select the parking meter CSV."""
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+
+    csv_path = filedialog.askopenfilename(
+        title="Select NYC Parking Meter CSV File",
+        filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
     )
+    root.destroy()
 
-    if len(csv_files) == 1:
-        print(f"Using dataset: {csv_files[0].name}")
-        return str(csv_files[0])
+    if not csv_path:
+        raise SystemExit("No CSV file selected. Exiting.")
 
-    if len(csv_files) > 1:
-        print("\nCSV files found:")
-        for i, path in enumerate(csv_files, 1):
-            print(f"{i}. {path.name}")
-        choice = input("Select the dataset number: ").strip()
-        try:
-            return str(csv_files[int(choice) - 1])
-        except (ValueError, IndexError):
-            raise SystemExit("Invalid CSV selection.")
-
-    path = input("Enter the full path to the NYC parking meter CSV: ").strip()
-    if not path or not Path(path).is_file():
-        raise SystemExit("CSV not found. Upload the dataset and run again.")
-    return path
+    print(f"Using dataset: {Path(csv_path).name}")
+    return csv_path
 
 
 def load_dataset(csv_path: str) -> pd.DataFrame:
@@ -475,6 +471,188 @@ def summarize(name, rows, elapsed, top_n, extra=None):
     return summary
 
 
+
+# ----------------------------- 4. Scalability benchmark --------------------------
+
+def run_scalability_benchmark(df, user_lat, user_lon, radius):
+    """
+    Compare all three approaches over increasing, nested dataset samples.
+
+    The radius and starting location stay fixed. Each larger sample contains
+    the records from the preceding sample, making the input-size comparison
+    more consistent. Five trials are run for each size and algorithm.
+    """
+    available_count = len(df)
+    requested_sizes = BENCHMARK_SIZES + [available_count]
+    sizes = sorted({
+        min(int(size), available_count)
+        for size in requested_sizes
+        if min(int(size), available_count) >= 2
+    })
+
+    # One deterministic shuffle makes the samples nested:
+    # the 10k sample contains the same first 1k records, and so on.
+    shuffled = df.sample(frac=1, random_state=RANDOM_STATE).reset_index(drop=True)
+
+    trial_rows = []
+    print("\n" + "=" * 72)
+    print("SCALABILITY BENCHMARK")
+    print("=" * 72)
+    print(f"Fixed search radius: {radius:.2f} miles")
+    print(f"Repeated trials per algorithm/input size: {BENCHMARK_TRIALS}")
+
+    for size in sizes:
+        sample_df = shuffled.iloc[:size].copy().reset_index(drop=True)
+        sample_records = sample_df.to_dict("records")
+        print(f"\nTesting {size:,} records...")
+
+        for trial in range(1, BENCHMARK_TRIALS + 1):
+            # Baseline: full scan + built-in sorted().
+            started = time.perf_counter()
+            baseline_rows, _ = baseline_rank(
+                sample_records, user_lat, user_lon, radius
+            )
+            baseline_seconds = time.perf_counter() - started
+            trial_rows.append({
+                "Dataset_Size": size,
+                "Trial": trial,
+                "Algorithm": "Baseline",
+                "Execution_Time_Seconds": baseline_seconds,
+                "Meters_Within_Radius": len(baseline_rows),
+                "Nearby_Meter_Recall": 1.0,
+                "Dataset_Fraction_Searched": 1.0,
+            })
+
+            # Proposed: linear search + Merge Sort + Max Heap.
+            started = time.perf_counter()
+            proposed_rows, _ = proposed_rank(
+                sample_records, user_lat, user_lon, radius
+            )
+            proposed_seconds = time.perf_counter() - started
+            trial_rows.append({
+                "Dataset_Size": size,
+                "Trial": trial,
+                "Algorithm": "Proposed",
+                "Execution_Time_Seconds": proposed_seconds,
+                "Meters_Within_Radius": len(proposed_rows),
+                "Nearby_Meter_Recall": 1.0,
+                "Dataset_Fraction_Searched": 1.0,
+            })
+
+            # K-Means: includes fitting the configured K values and querying
+            # the selected nearest clusters, matching the existing comparison.
+            try:
+                _, km_metrics, _, _, _, _ = kmeans_search(
+                    sample_df,
+                    user_lat,
+                    user_lon,
+                    radius,
+                    K_VALUES,
+                    NEAREST_CLUSTERS_TO_SEARCH,
+                )
+                trial_rows.append({
+                    "Dataset_Size": size,
+                    "Trial": trial,
+                    "Algorithm": "K-Means",
+                    "Execution_Time_Seconds": km_metrics["Total_Time_Seconds"],
+                    "Meters_Within_Radius": km_metrics["Meters_Within_Radius"],
+                    "Nearby_Meter_Recall": km_metrics["Nearby_Meter_Recall"],
+                    "Dataset_Fraction_Searched": (
+                        km_metrics["Meters_In_Selected_Clusters"] / size
+                    ),
+                })
+            except ValueError as exc:
+                print(f"  K-Means skipped for {size:,} records: {exc}")
+
+        print(f"  Finished {BENCHMARK_TRIALS} trial(s).")
+
+    trials_df = pd.DataFrame(trial_rows)
+    if trials_df.empty:
+        print("No benchmark results were generated.")
+        return trials_df, pd.DataFrame()
+
+    summary_df = (
+        trials_df.groupby(["Dataset_Size", "Algorithm"], as_index=False)
+        .agg(
+            Average_Time_Seconds=("Execution_Time_Seconds", "mean"),
+            Std_Dev_Time_Seconds=("Execution_Time_Seconds", "std"),
+            Min_Time_Seconds=("Execution_Time_Seconds", "min"),
+            Max_Time_Seconds=("Execution_Time_Seconds", "max"),
+            Average_Meters_Within_Radius=("Meters_Within_Radius", "mean"),
+            Average_Nearby_Meter_Recall=("Nearby_Meter_Recall", "mean"),
+            Average_Dataset_Fraction_Searched=("Dataset_Fraction_Searched", "mean"),
+            Trials=("Trial", "count"),
+        )
+    )
+    summary_df["Std_Dev_Time_Seconds"] = (
+        summary_df["Std_Dev_Time_Seconds"].fillna(0)
+    )
+
+    trials_df.to_csv("scalability_trials.csv", index=False)
+    summary_df.to_csv("scalability_summary.csv", index=False)
+
+    # Runtime scalability chart.
+    plt.figure(figsize=(9, 6))
+    for algorithm in ["Baseline", "Proposed", "K-Means"]:
+        subset = summary_df[summary_df["Algorithm"] == algorithm].sort_values(
+            "Dataset_Size"
+        )
+        if not subset.empty:
+            plt.plot(
+                subset["Dataset_Size"],
+                subset["Average_Time_Seconds"],
+                marker="o",
+                label=algorithm,
+            )
+    plt.xlabel("Number of dataset records")
+    plt.ylabel("Average execution time (seconds)")
+    plt.title(f"Algorithm Scalability ({BENCHMARK_TRIALS} Trials per Size)")
+    plt.xticks(sizes, [f"{value:,}" for value in sizes], rotation=25)
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig("scalability_comparison.png", dpi=180)
+    plt.show()
+    plt.close()
+
+    # K-Means quality/coverage chart across input sizes.
+    km_summary = summary_df[summary_df["Algorithm"] == "K-Means"].sort_values(
+        "Dataset_Size"
+    )
+    if not km_summary.empty:
+        plt.figure(figsize=(9, 5))
+        plt.plot(
+            km_summary["Dataset_Size"],
+            km_summary["Average_Nearby_Meter_Recall"] * 100,
+            marker="o",
+        )
+        plt.xlabel("Number of dataset records")
+        plt.ylabel("Average nearby-meter recall (%)")
+        plt.title("K-Means Recall as Dataset Size Increases")
+        plt.xticks(
+            km_summary["Dataset_Size"],
+            [f"{value:,}" for value in km_summary["Dataset_Size"]],
+            rotation=25,
+        )
+        plt.ylim(0, 105)
+        plt.grid(True, alpha=0.3)
+        plt.tight_layout()
+        plt.savefig("scalability_kmeans_recall.png", dpi=180)
+        plt.show()
+        plt.close()
+
+    print("\nSCALABILITY SUMMARY")
+    print(summary_df.round(4).to_string(index=False))
+    print("\nBenchmark files saved:")
+    print("- scalability_trials.csv")
+    print("- scalability_summary.csv")
+    print("- scalability_comparison.png")
+    if not km_summary.empty:
+        print("- scalability_kmeans_recall.png")
+
+    return trials_df, summary_df
+
+
 def main():
     print("=" * 72)
     print("NYC PARKING METER ALGORITHM COMPARISON")
@@ -507,6 +685,11 @@ def main():
     radius = float(radius_text) if radius_text else DEFAULT_RADIUS_MILES
     if radius <= 0:
         raise SystemExit("Search radius must be greater than zero.")
+
+    benchmark_choice = input(
+        "\\nRun the scalability benchmark after the normal comparison? (y/n): "
+    ).strip().lower()
+    run_benchmark = benchmark_choice in {"y", "yes"}
 
     records = df.to_dict("records")
     print(f"\nStarting point: {user_lat:.6f}, {user_lon:.6f}")
@@ -557,6 +740,16 @@ def main():
     recall_metrics.to_csv("comparison_kmeans_recall.csv", index=False)
     summary_df.to_csv("comparison_summary.csv", index=False)
     results_df.to_csv("comparison_top_results.csv", index=False)
+
+    # Optional multi-size scalability experiment.
+    # The normal comparison above always runs; this additional experiment is
+    # performed only when the user selects yes at the prompt.
+    if run_benchmark:
+        benchmark_trials_df, benchmark_summary_df = run_scalability_benchmark(
+            df, user_lat, user_lon, radius
+        )
+    else:
+        print("\\nScalability benchmark skipped. Normal comparison will continue.")
 
     # Charts
     plt.figure(figsize=(8, 5))
@@ -657,6 +850,11 @@ def main():
     print("- comparison_kmeans_elbow.png")
     print("- comparison_kmeans_silhouette.png")
     print("- comparison_kmeans_recall.png")
+    if run_benchmark:
+        print("- scalability_trials.csv")
+        print("- scalability_summary.csv")
+        print("- scalability_comparison.png")
+        print("- scalability_kmeans_recall.png")
 
     print("\nInterpretation notes:")
     print("- Baseline ranks all meters within the radius by distance alone.")
