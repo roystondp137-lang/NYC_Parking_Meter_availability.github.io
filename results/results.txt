@@ -1,1 +1,6 @@
-
+Locations tested:
+Broadway and 34th st(Manhattan)
+Bergen St and Grand Ave(Brooklyn)
+Broadway and 36th st (Queens)
+St. George's Pier(Staten Island)
+All locations used default radius
