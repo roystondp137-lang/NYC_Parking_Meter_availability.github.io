@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="NYC Parking Meter Locator and Ranking System — a comparison of algorithms for finding and prioritizing nearby parking meters.">
+  <title>NYC Parking Meter Locator &amp; Ranking System</title>
+  <style>
+    :root {
+      --navy: #102b46;
+      --blue: #1e5b86;
+      --blue-light: #eaf3f9;
+      --teal: #16877b;
+      --ink: #1c2935;
+      --muted: #617181;
+      --line: #dce4eb;
+      --paper: #ffffff;
+      --wash: #f4f7fa;
+      --gold: #e5ad4b;
+      --shadow: 0 18px 50px rgba(16, 43, 70, .09);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 88px; }
+    body { margin: 0; color: var(--ink); background: var(--paper); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.65; }
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .topbar { position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,.94); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+    .nav { max-width: 1160px; margin: auto; padding: 0 26px; min-height: 68px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+    .brand { color: var(--navy); font-weight: 800; letter-spacing: -.03em; white-space: nowrap; }
+    .navlinks { display: flex; gap: 19px; align-items: center; overflow-x: auto; font-size: .87rem; white-space: nowrap; }
+    .navlinks a { color: #526475; }
+    .hero { color: white; background: radial-gradient(circle at 80% 15%, rgba(60,151,174,.34), transparent 30%), linear-gradient(125deg, #102b46 0%, #174d70 62%, #147c7b 100%); overflow: hidden; }
+    .hero-inner { max-width: 1160px; margin: auto; padding: 92px 26px 86px; display: grid; grid-template-columns: 1.15fr .85fr; align-items: center; gap: 54px; }
+    .eyebrow { text-transform: uppercase; letter-spacing: .16em; font-size: .75rem; font-weight: 800; color: #a9d9df; }
+    h1 { font-size: clamp(2.6rem, 5.6vw, 4.8rem); line-height: 1.04; letter-spacing: -.055em; margin: 17px 0 22px; max-width: 760px; }
+    .hero p { color: #dbe8ef; font-size: 1.12rem; max-width: 650px; margin: 0 0 30px; }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; border-radius: 9px; padding: 12px 18px; font-weight: 750; font-size: .92rem; transition: transform .2s, background .2s; }
+    .btn:hover { transform: translateY(-2px); text-decoration: none; }
+    .btn.primary { color: var(--navy); background: white; }
+    .btn.secondary { color: white; border: 1px solid rgba(255,255,255,.45); }
+    .hero-art { min-height: 300px; position: relative; display: grid; place-items: center; }
+    .radar { width: min(100%, 390px); aspect-ratio: 1; border: 1px solid rgba(255,255,255,.23); border-radius: 50%; position: relative; background: repeating-radial-gradient(circle, transparent 0 47px, rgba(255,255,255,.14) 48px 49px); }
+    .radar:before, .radar:after { content: ""; position: absolute; background: rgba(255,255,255,.16); }
+    .radar:before { height: 1px; left: 0; right: 0; top: 50%; }
+    .radar:after { width: 1px; top: 0; bottom: 0; left: 50%; }
+    .pin { position: absolute; width: 17px; height: 17px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #f4bd62; border: 3px solid white; box-shadow: 0 4px 16px #071c2c66; }
+    .pin:after { content: ""; position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--navy); top: 3px; left: 3px; }
+    .p1 { top: 19%; left: 52%; }.p2 { top: 43%; left: 24%; }.p3 { top: 62%; left: 66%; }.p4 { top: 28%; left: 78%; }.p5 { top: 76%; left: 39%; }
+    .radar-label { position: absolute; bottom: 8%; left: 50%; transform: translateX(-50%); color: #e4f2f4; font-size: .75rem; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+    .stats { max-width: 1160px; margin: -30px auto 0; padding: 0 26px; position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .stat { background: white; border: 1px solid var(--line); border-radius: 13px; padding: 21px 24px; box-shadow: var(--shadow); }
+    .stat strong { display: block; color: var(--navy); font-size: 1.85rem; letter-spacing: -.04em; line-height: 1.2; }
+    .stat span { color: var(--muted); font-size: .88rem; }
+    main { max-width: 1160px; margin: auto; padding: 42px 26px 80px; }
+    section { padding: 58px 0; border-bottom: 1px solid var(--line); }
+    section:last-child { border-bottom: 0; }
+    .section-kicker { color: var(--teal); text-transform: uppercase; letter-spacing: .14em; font-weight: 800; font-size: .73rem; margin-bottom: 8px; }
+    h2 { color: var(--navy); font-size: clamp(1.8rem, 3vw, 2.55rem); letter-spacing: -.045em; line-height: 1.15; margin: 0 0 16px; }
+    h3 { color: var(--navy); margin: 0 0 8px; font-size: 1.1rem; }
+    .lead { color: #4e6070; max-width: 820px; font-size: 1.08rem; margin: 0 0 26px; }
+    .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 18px; }
+    .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px; }
+    .panel { background: var(--wash); border: 1px solid var(--line); border-radius: 13px; padding: 22px; }
+    .panel p { margin: 0; color: #536575; }
+    .iconbox { width: 38px; height: 38px; display: grid; place-items: center; background: var(--blue-light); color: var(--blue); border-radius: 10px; font-weight: 900; margin-bottom: 15px; }
+    .callout { background: #edf7f5; border-left: 4px solid var(--teal); padding: 17px 20px; border-radius: 0 10px 10px 0; color: #365c5a; margin-top: 20px; }
+    .taglist { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 15px; }
+    .tag { font-size: .82rem; font-weight: 700; color: #31536d; background: var(--blue-light); border: 1px solid #d5e6f1; border-radius: 999px; padding: 6px 11px; }
+    .steps { display: grid; grid-template-columns: repeat(4,1fr); gap: 12px; counter-reset: step; }
+    .step { background: var(--wash); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+    .step:before { counter-increment: step; content: "0" counter(step); display: block; color: var(--teal); font-weight: 900; font-size: .8rem; margin-bottom: 12px; }
+    .step p { margin: 0; color: var(--muted); font-size: .9rem; }
+    .algorithm { background: white; border: 1px solid var(--line); border-radius: 13px; padding: 22px; box-shadow: 0 8px 25px rgba(16,43,70,.04); }
+    .algorithm p { color: var(--muted); margin: 0; }
+    .algorithm .complexity { display: inline-block; margin-top: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem; color: #155b58; background: #e8f5f2; border-radius: 6px; padding: 5px 8px; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+    table { width: 100%; border-collapse: collapse; min-width: 640px; background: white; }
+    th, td { padding: 14px 16px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { background: var(--navy); color: white; font-size: .86rem; }
+    td { color: #526373; font-size: .91rem; }
+    tr:last-child td { border-bottom: 0; }
+    td strong { color: var(--navy); }
+    .result-card { background: var(--navy); color: white; border-radius: 14px; padding: 24px; }
+    .result-card strong { display: block; font-size: 2.3rem; letter-spacing: -.05em; line-height: 1.1; }
+    .result-card span { color: #c8d9e5; font-size: .88rem; }
+    .chartbox { border: 1px solid var(--line); border-radius: 13px; padding: 22px; background: white; }
+    .bar-row { display: grid; grid-template-columns: 130px 1fr 65px; gap: 12px; align-items: center; margin: 15px 0; font-size: .88rem; }
+    .bar-track { height: 12px; background: #edf1f5; border-radius: 99px; overflow: hidden; }
+    .bar { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #1e5b86, #16877b); }
+    .bar.alt { background: linear-gradient(90deg, #d49a3d, #efc875); }
+    .bar.green { background: #16877b; }
+    .bar-value { font-weight: 800; color: var(--navy); text-align: right; font-variant-numeric: tabular-nums; }
+    .caption { font-size: .8rem; color: #748392; margin-top: 14px; }
+    .demo-map { min-height: 260px; border-radius: 13px; overflow: hidden; position: relative; background-color: #e8eff2; background-image: linear-gradient(30deg, transparent 46%, #fff 47%, #fff 49%, transparent 50%), linear-gradient(120deg, transparent 42%, #fff 43%, #fff 46%, transparent 47%), linear-gradient(90deg, transparent 48%, #d3e1e6 49%, #d3e1e6 51%, transparent 52%); background-size: 150px 120px, 190px 150px, 100px 100px; border: 1px solid var(--line); }
+    .demo-map:after { content: "ILLUSTRATIVE LOCATION VIEW"; position: absolute; bottom: 13px; left: 15px; font-size: .68rem; letter-spacing: .12em; font-weight: 800; color: #687c88; }
+    .map-pin { position: absolute; background: var(--blue); color: white; font-size: .72rem; font-weight: 800; padding: 6px 9px; border-radius: 8px 8px 8px 2px; box-shadow: 0 5px 12px #243c4b33; }
+    .map-pin.active { background: var(--teal); }.map-pin.inactive { background: #9a6a32; }
+    .resource-link { display: inline-flex; align-items: center; gap: 8px; padding: 12px 15px; border: 1px solid var(--line); border-radius: 9px; font-weight: 750; margin: 5px 7px 5px 0; }
+    .team-placeholder { border: 1px dashed #b8c7d2; background: #fbfcfd; }
+    footer { background: #0b2034; color: #d3e0e9; padding: 35px 26px; text-align: center; font-size: .88rem; }
+    footer a { color: #a9d9df; }
+    @media (max-width: 850px) { .hero-inner { grid-template-columns: 1fr; padding-top: 65px; gap: 15px; } .hero-art { min-height: 240px; } .radar { width: 250px; } .nav { align-items: flex-start; flex-direction: column; padding-top: 13px; padding-bottom: 12px; gap: 8px; } .navlinks { width: 100%; padding-bottom: 3px; } .steps { grid-template-columns: repeat(2,1fr); } }
+    @media (max-width: 620px) { .stats, .grid2, .grid3 { grid-template-columns: 1fr; } .stats { margin-top: 16px; } main { padding-top: 10px; } section { padding: 43px 0; } .steps { grid-template-columns: 1fr; } .bar-row { grid-template-columns: 95px 1fr 58px; gap: 8px; font-size: .78rem; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <nav class="nav" aria-label="Main navigation">
+      <a class="brand" href="#home">NYC PARKING METER PROJECT</a>
+      <div class="navlinks">
+        <a href="#problem">Problem</a><a href="#dataset">Dataset</a><a href="#solution">Solution</a><a href="#algorithms">Algorithms</a><a href="#complexity">Complexity</a><a href="#results">Results</a><a href="#demo">Demo</a><a href="#team">Team</a>
+      </div>
+    </nav>
+  </header>
+
+  <div class="hero" id="home">
+    <div class="hero-inner">
+      <div>
+        <div class="eyebrow">Algorithm analysis · New York City</div>
+        <h1>Find nearby parking. Rank it intelligently.</h1>
+        <p>NYC Parking Meter Locator and Ranking System compares algorithmic approaches for locating nearby parking meters and prioritizing the results by distance and meter status.</p>
+        <div class="actions">
+          <a class="btn primary" href="#solution">Explore the solution</a>
+          <a class="btn secondary" href="https://github.com/roystondp137-lang/NYC_Parking_Meter_availability.github.io" target="_blank" rel="noopener">View GitHub repository ↗</a>
+          <a class="btn secondary" href="https://docs.google.com/presentation/d/1haME4y6fZthp4nLiGqOkzpfZbHDGv_apIwZRHcEEDAI/edit?usp=sharing" target="_blank" rel="noopener">View project presentation ↗</a>
+        </div>
+      </div>
+      <div class="hero-art" aria-label="Illustration of nearby parking meter locations">
+        <div class="radar"><i class="pin p1"></i><i class="pin p2"></i><i class="pin p3"></i><i class="pin p4"></i><i class="pin p5"></i><div class="radar-label">Nearby meter locations</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="stats" aria-label="Project highlights">
+    <div class="stat"><strong>15,598</strong><span>Parking-meter records in the largest benchmark dataset</span></div>
+    <div class="stat"><strong>37.3%</strong><span>Faster proposed approach than baseline at the largest tested scale</span></div>
+    <div class="stat"><strong>100%</strong><span>K-Means nearby-capture recall in the reported benchmark</span></div>
+  </div>
+
+  <main>
+    <section id="problem">
+      <div class="section-kicker">01 / The problem</div>
+      <h2>Finding a useful meter is more than finding the closest point.</h2>
+      <p class="lead">In a large city, a driver may need to identify parking meters within a practical distance and quickly compare the available options. Searching every record and sorting results can become inefficient as the dataset grows. Distance alone may also be insufficient when meter status matters.</p>
+      <div class="grid2">
+        <article class="panel"><div class="iconbox">01</div><h3>Search at city scale</h3><p>The system must process a dataset containing thousands of meter locations and identify those within a user-defined radius.</p></article>
+        <article class="panel"><div class="iconbox">02</div><h3>Prioritize useful results</h3><p>A ranking should consider proximity and whether a meter is active, rather than treating every nearby record as equally useful.</p></article>
+      </div>
+    </section>
+
+    <section id="dataset">
+      <div class="section-kicker">02 / Dataset</div>
+      <h2>New York City parking-meter data</h2>
+      <p class="lead">The project uses a NYC parking-meter dataset covering locations across the five boroughs. The benchmark experiments evaluate the algorithms on datasets of 1,000, 10,000, and 15,598 records.</p>
+      <div class="grid3">
+        <article class="panel"><h3>Source</h3><p>NYC parking-meter dataset supplied for the project. Link the exact NYC Open Data dataset page here if it is included in your project materials.</p></article>
+        <article class="panel"><h3>Scale</h3><p>Up to 15,598 meter records in the largest benchmark run, with smaller subsets used for scalability comparisons.</p></article>
+        <article class="panel"><h3>What it represents</h3><p>Geographic meter locations and the meter information used by the project to filter and prioritize nearby results.</p></article>
+      </div>
+    
+    </section>
+
+    <section id="solution">
+      <div class="section-kicker">03 / Our solution</div>
+      <h2>A location-based search and ranking workflow</h2>
+      <p class="lead">The program takes the meter dataset and a user location, measures geographic distance, filters meters to a requested radius, and ranks the nearby results. Multiple algorithm implementations are compared against a baseline.</p>
+      <div class="steps">
+        <div class="step"><h3>Load the data</h3><p>Read the NYC parking-meter records, including the geographic information needed for distance calculations.</p></div>
+        <div class="step"><h3>Set a location</h3><p>Use a starting coordinate and a search radius to define the nearby area.</p></div>
+        <div class="step"><h3>Find nearby meters</h3><p>Calculate Haversine distances and keep records that fall within the radius.</p></div>
+        <div class="step"><h3>Rank and compare</h3><p>Order nearby meters by distance and apply the proposed status-prioritization approach.</p></div>
+      </div>
+      <div class="callout">The proposed ranking prioritizes active meters over inactive meters, then uses distance to order results within the priority groups. This can favor a more useful meter over the single geographically closest meter.</div>
+    </section>
+
+    <section id="algorithms">
+      <div class="section-kicker">04 / Algorithms</div>
+      <h2>Three approaches, one comparison</h2>
+      <p class="lead">The implementations demonstrate different ways to search, sort, prioritize, and group geographic records.</p>
+      <div class="grid3">
+        <article class="algorithm"><div class="section-kicker">Baseline</div><h3>Brute-force search + Python sort</h3><p>Calculates the distance from the user to each meter, collects nearby records, and ranks them using Python's built-in <code>sorted()</code>.</p><span class="complexity">O(n + k log k)</span></article>
+        <article class="algorithm"><div class="section-kicker">Proposed</div><h3>Linear search + Merge Sort + Max Heap</h3><p>Uses linear search to identify nearby meters, Merge Sort to order distance-based results, and a Max Heap-based priority approach to place active meters ahead of inactive ones.</p><span class="complexity">O(n + k log k)</span></article>
+        <article class="algorithm"><div class="section-kicker">Clustering</div><h3>K-Means</h3><p>Groups meter locations geographically. Different cluster counts are evaluated using metrics including silhouette score, execution time, and nearby-result capture.</p><span class="complexity">O(n · K · I · d)</span></article>
+      </div>
+      <div class="taglist"><span class="tag">Haversine distance</span><span class="tag">Linear search</span><span class="tag">Merge Sort</span><span class="tag">Max Heap</span><span class="tag">K-Means clustering</span></div>
+    </section>
+
+    <section id="complexity">
+      <div class="section-kicker">05 / Complexity</div>
+      <h2>Time and space considerations</h2>
+      <p class="lead">Let <strong>n</strong> be the total number of meter records, <strong>k</strong> the number of nearby records, <strong>K</strong> the number of clusters, <strong>I</strong> the number of K-Means iterations, and <strong>d</strong> the number of dimensions.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Operation / algorithm</th><th>Time complexity</th><th>Space complexity</th><th>What it means</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Distance scan / linear search</strong></td><td>O(n)</td><td>O(k) for stored matches</td><td>Every meter is checked once; nearby matches are collected.</td></tr>
+            <tr><td><strong>Merge Sort</strong></td><td>O(k log k)</td><td>O(k)</td><td>Sorts the nearby records with predictable worst-case time.</td></tr>
+            <tr><td><strong>Max Heap</strong></td><td>O(k) to build; O(log k) per priority update/removal</td><td>O(k)</td><td>Supports priority-based retrieval of records.</td></tr>
+            <tr><td><strong>Baseline full ranking</strong></td><td>O(n + k log k)</td><td>O(k)</td><td>Scans the dataset, then sorts all nearby matches using the built-in sort.</td></tr>
+            <tr><td><strong>K-Means</strong></td><td>O(n · K · I · d) per fit, approximately</td><td>O(n + K · d)</td><td>Repeatedly assigns points to centroids and updates cluster centers.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="caption">Complexities describe the algorithmic operations at a high level. Actual runtime also depends on implementation details, hardware, data distribution, and the number of nearby records.</p>
+    </section>
+
+    <section id="results">
+      <div class="section-kicker">06 / Results</div>
+      <h2>Benchmark findings</h2>
+      <p class="lead">The project benchmark compared the baseline, proposed ranking method, and K-Means approach. The largest scalability test used 15,598 records and the reported execution-time comparison was based on five trials.</p>
+      <div class="grid3" style="margin-bottom:20px">
+        <div class="result-card"><strong>37.3%</strong><span>Proposed approach runtime reduction versus baseline at 15,598 records</span></div>
+        <div class="result-card"><strong>100%</strong><span>K-Means recall for capturing the nearby meter set in the reported test</span></div>
+        <div class="result-card"><strong>K = 5</strong><span>Best cluster count reported by the K-Means evaluation</span></div>
+      </div>
+      <div class="grid2">
+        <div class="chartbox">
+          <h3>Average distance of top 10 results</h3>
+          <p class="caption">Lower average distance means the top 10 results are geographically closer.</p>
+          <div class="bar-row"><span>Baseline</span><div class="bar-track"><div class="bar" style="width:74.5%"></div></div><span class="bar-value">0.0609 mi</span></div>
+          <div class="bar-row"><span>Proposed</span><div class="bar-track"><div class="bar alt" style="width:100%"></div></div><span class="bar-value">0.0817 mi</span></div>
+          <div class="bar-row"><span>K-Means</span><div class="bar-track"><div class="bar green" style="width:74.5%"></div></div><span class="bar-value">0.0609 mi</span></div>
+          <p class="caption">The proposed method trades some average proximity for active-meter prioritization.</p>
+        </div>
+        <div class="chartbox">
+          <h3>Active meters in the top 10</h3>
+          <p class="caption">Count of active meters among the first ten ranked results.</p>
+          <div class="bar-row"><span>Baseline</span><div class="bar-track"><div class="bar" style="width:50%"></div></div><span class="bar-value">5 / 10</span></div>
+          <div class="bar-row"><span>Proposed</span><div class="bar-track"><div class="bar alt" style="width:100%"></div></div><span class="bar-value">10 / 10</span></div>
+          <div class="bar-row"><span>K-Means</span><div class="bar-track"><div class="bar green" style="width:50%"></div></div><span class="bar-value">5 / 10</span></div>
+          <p class="caption">The proposed approach placed active meters first in this comparison.</p>
+        </div>
+      </div>
+      <div class="callout"><strong>Interpretation:</strong> The proposed algorithm improved runtime over the baseline in the largest benchmark and prioritized active meters in the top 10. Its top-10 average distance was higher, showing the trade-off between prioritizing meter status and selecting only the geographically closest results.</div>
+     
+    </section>
+
+    <section id="demo">
+      <div class="section-kicker">07 / Demo &amp; visualizations</div>
+      <h2>From a starting point to ranked meter results</h2>
+      <p class="lead">The visual below is a conceptual illustration of the interface workflow, not a live map or live meter feed. The repository contains the implementation and benchmark artifacts.</p>
+      <div class="grid2">
+        <div class="demo-map" role="img" aria-label="Illustrative map with nearby parking meter markers">
+          <span class="map-pin active" style="top:25%;left:23%">Active</span>
+          <span class="map-pin inactive" style="top:52%;left:42%">Inactive</span>
+          <span class="map-pin active" style="top:34%;left:68%">Active</span>
+          <span class="map-pin active" style="top:72%;left:76%">Active</span>
+          <span class="map-pin inactive" style="top:75%;left:16%">Inactive</span>
+        </div>
+        <div class="panel">
+          <h3>What to inspect in the project</h3>
+          <p>Run the Python implementation with the project CSV dataset to test a location and radius. Review the comparison output and clustering evaluation to see how each approach behaves.</p>
+          <div class="taglist"><span class="tag">Execution-time comparison</span><span class="tag">Average-distance comparison</span><span class="tag">Elbow analysis</span><span class="tag">Silhouette analysis</span></div>
+          <p style="margin-top:18px"><a href="https://github.com/roystondp137-lang/NYC_Parking_Meter_availability.github.io" target="_blank" rel="noopener">Open source code and project artifacts ↗</a></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="technologies">
+      <div class="section-kicker">08 / Technologies</div>
+      <h2>Tools used in the implementation</h2>
+      <p class="lead">The project is implemented in Python and uses the following libraries for data handling, geographic calculations, clustering, and visualizations.</p>
+      <div class="grid3">
+        <article class="panel"><h3>Python</h3><p>Primary programming language for the search, sorting, heap, and clustering implementations.</p></article>
+        <article class="panel"><h3>pandas &amp; NumPy</h3><p>Data loading, tabular processing, and numerical operations.</p></article>
+        <article class="panel"><h3>scikit-learn</h3><p>K-Means clustering and clustering evaluation metrics.</p></article>
+        <article class="panel"><h3>Matplotlib</h3><p>Benchmark and clustering charts, including execution-time and cluster-evaluation visuals.</p></article>
+        <article class="panel"><h3>geopy</h3><p>Geographic distance support used by the project.</p></article>
+        <article class="panel"><h3>GitHub</h3><p>Version control, source-code repository, and GitHub Pages project website.</p></article>
+      </div>
+    </section>
+
+    <section id="team">
+      <div class="section-kicker">09 / Team</div>
+      <h2>Project contributors</h2>
+  
+      <div class="panel team-placeholder">
+        <h3>Team member and contribution</h3>
+        <p><strong>[Royston De Leon Palacios]</strong> — [Designed, developed, and implemented the Parking Meter Project. Responsible for the project research, implementation, Github, documentation, and final documentation]</p>
+        <p style="margin-top:10px"><strong>[Assistance of AI was used to help develop website]</strong>
+      </div>
+    </section>
+
+    <section id="resources">
+      <div class="section-kicker">10 / Resources</div>
+      <h2>Explore the project</h2>
+      <p class="lead">The GitHub repository is the central location for the implementation and supporting project materials.</p>
+      <a class="resource-link" href="https://github.com/roystondp137-lang/NYC_Parking_Meter_availability.github.io" target="_blank" rel="noopener">GitHub repository ↗</a>
+      <a class="resource-link" href="https://github.com/roystondp137-lang/NYC_Parking_Meter_availability.github.io/tree/main" target="_blank" rel="noopener">Browse project files ↗</a>
+      <a class="resource-link" href="https://docs.google.com/presentation/d/1haME4y6fZthp4nLiGqOkzpfZbHDGv_apIwZRHcEEDAI/edit?usp=sharing" target="_blank" rel="noopener">View project presentation ↗</a>
+     
+    </section>
+  </main>
+
+  <footer>
+    <p><strong>NYC Parking Meter Locator and Ranking System</strong></p>
+    <p>Algorithm analysis project · <a href="https://github.com/roystondp137-lang/NYC_Parking_Meter_availability.github.io" target="_blank" rel="noopener">GitHub repository</a></p>
+  </footer>
+</body>
+</html>
