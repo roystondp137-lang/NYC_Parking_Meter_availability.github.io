@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>NYC Parking Meter Availability</title>
+   
 </head>
 <body>
     <h1>NYC Parking Meter Availability</h1>
@@ -14,8 +14,8 @@
     </p>
     <h2>Problem</h2>
     <p>
-        Parking in NYC is difficult, and finding an open meter is even harder.
-        This program intends to find open meters in New York City, including
+        Parking in NYC is difficult, and finding a meter is even harder.
+        This program intends to find meters in New York City, including
         all five boroughs.
     </p>
     <h2>Data</h2>
