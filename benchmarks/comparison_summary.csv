@@ -1,0 +1,4 @@
+Algorithm,Execution_Time_Seconds,Meters_Within_Radius,Top_N_Returned,Average_Top_N_Distance_Miles,Closest_Meter_Miles,Active_Meters_In_Top_N,Meters_Examined,Best_K,Clusters_Searched,Meters_In_Selected_Clusters,Nearby_Meter_Recall,Training_Time_Seconds,Query_Time_Seconds
+Baseline,0.0103104000154417,148,10,0.06093399593130144,0.0457158178838068,5,15598.0,,,,,,
+Proposed,0.005712599988328293,148,10,0.08166999999999999,0.0457,10,15598.0,,,,,,
+K-Means,0.5106311999552418,148,10,0.06093399593130144,0.0457158178838068,5,,5.0,3.0,10723.0,1.0,0.46374629996716976,0.04688489998807199
